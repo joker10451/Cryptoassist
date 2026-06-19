@@ -235,7 +235,7 @@ async function getTokenBalancesViem(address: string, chainName: string): Promise
   return out
 }
 
-async function getTokenBalances(address: string, chainName: string): Promise<TokenBalance[]> {
+export async function getTokenBalances(address: string, chainName: string): Promise<TokenBalance[]> {
   const config = chains[chainName as keyof typeof chains]
   if (config?.alchemy) {
     const fromAlchemy = await getAlchemyTokens(address, config.alchemy)
