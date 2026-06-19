@@ -1,28 +1,22 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { Zap, Clock, Brain, CheckCircle, AlertTriangle, RefreshCw, Sparkles, ExternalLink } from 'lucide-react'
+import { useEffect, useState, useCallback } from 'react'
+import {
+  CheckCircle,
+  ExternalLink,
+  RefreshCw,
+  Wallet,
+  Zap,
+  Search,
+  Loader2,
+} from 'lucide-react'
 import { GlassCard } from '@/components/ui/GlassCard'
-import { Badge } from '@/components/ui/Badge'
-import { PortfolioROI } from '@/components/dashboard/PortfolioROI'
 
-const typeLabels: Record<string, string> = {
-  bridge: 'Bridge', swap: 'Swap', stake: 'Stake', mint: 'Mint',
-  social: 'Social', discord: 'Discord', testnet: 'Testnet', quest: 'Quest',
-}
-
-const typeIcons: Record<string, string> = {
-  bridge: '🌉', swap: '🔄', stake: '📈', mint: '🖼️',
-  social: '📱', discord: '💬', testnet: '🧪', quest: '⚔️',
-}
-
-const categoryColors: Record<string, string> = {
-  LEGENDARY_ALPHA: 'text-yellow-400 bg-yellow-500/20 border-yellow-500/30',
-  HIGH_PRIORITY: 'text-green-400 bg-green-500/20 border-green-500/30',
-  MEDIUM: 'text-blue-400 bg-blue-500/20 border-blue-500/30',
-  LOW: 'text-gray-400 bg-gray-500/20 border-gray-500/30',
-  NOISE: 'text-red-400 bg-red-500/20 border-red-500/30',
+interface WalletData {
+  id: string
+  address: string
+  label?: string | null
+  chain?: string | null
 }
 
 interface Action {
@@ -31,512 +25,506 @@ interface Action {
   project: string
   type: string
   difficulty: number
-  priority_score: number
   reward_min: number
   reward_max: number
   deadline: string | null
   url?: string
-  category?: string
+  description?: string
 }
 
 interface Opportunity {
   name: string
-  probability: number
-  reward_min: number
-  reward_max: number
+  tvl?: string
+  change_7d?: string
   category: string
-  token_status: string
-  score?: number
-  ai_category?: string
+  chain?: string
+  url?: string | null
 }
 
-interface Progress {
-  completed: number
-  pending: number
-  total: number
-  chains_covered: number
-  active_wallets: number
+interface EligibilityItem {
+  project: string
+  score: number
+  status: string
+}
+
+interface NewListing {
+  name: string
+  slug: string
+  category: string
+  chain: string
+  tvl: string
+  url: string
+  listed_at: number | null
+}
+
+interface TrendingPool {
+  project: string
+  symbol: string
+  chain: string
+  tvl: string
+  apy: string
+  stablecoin: boolean
 }
 
 interface TodayPlan {
   top_actions: Action[]
-  urgent: { title: string; project: string; hours_left: number | null }[]
   opportunities: Opportunity[]
-  progress: Progress
+  progress: { completed: number; pending: number; total: number; candidates_found: number }
   ai_advice: string
-  generated_at: string
+  source: string
+  eligibility?: {
+    total_eligible: number
+    estimated_total_value: string
+    items: EligibilityItem[]
+  } | null
+  new_listings?: NewListing[]
+  trending_pools?: TrendingPool[]
 }
 
-export default function TodayPage() {
-  const [plan, setPlan] = useState<TodayPlan | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [completingId, setCompletingId] = useState<string | null>(null)
-  const [completedIds, setCompletedIds] = useState<Set<string>>(new Set())
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
-  const [autoDiscovering, setAutoDiscovering] = useState(false)
-  const [discoveredCount, setDiscoveredCount] = useState(0)
-
-  const fetchPlan = async () => {
-    try {
-      const res = await fetch('/api/today/plan')
-      const data = await res.json()
-      if (data.top_actions) setPlan(data)
-    } catch (e) {
-      console.error('Fetch plan error:', e)
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
-  }
-
-  useEffect(() => { fetchPlan() }, [])
-
-  const handleComplete = async (actionId: string) => {
-    setCompletingId(actionId)
-    setError(null)
-    try {
-      const res = await fetch(`/api/tasks/${actionId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ completed_at: new Date().toISOString() }),
-      })
-      const data = await res.json()
-      if (data.success) {
-        setCompletedIds(prev => new Set(prev).add(actionId))
-        setSuccess('Задача выполнена! ✓')
-        setTimeout(() => {
-          setCompletedIds(prev => {
-            const next = new Set(prev)
-            next.delete(actionId)
-            return next
-          })
-          setSuccess(null)
-          fetchPlan()
-        }, 1000)
-      } else {
-        setError(data.error || 'Ошибка выполнения')
-      }
-    } catch {
-      setError('Ошибка сети')
-    } finally {
-      setCompletingId(null)
-    }
-  }
-
-  const handleAutoDiscover = async () => {
-    setAutoDiscovering(true)
-    setError(null)
-    try {
-      const res = await fetch('/api/projects/auto-discover', { method: 'POST' })
-      const data = await res.json()
-      if (data.success) {
-        const added = data.added ?? 0
-        const enriched = (data.enriched as { updated?: boolean }[] | undefined)?.filter((e) => e.updated).length ?? 0
-        setDiscoveredCount(added)
-        setSuccess(
-          added > 0
-            ? `+${added} новых, обогащено: ${enriched}`
-            : `Новых нет (${data.existing ?? 0} уже есть)`,
-        )
-        fetchPlan()
-        setTimeout(() => { setDiscoveredCount(0); setSuccess(null) }, 5000)
-      } else {
-        setError(data.error || 'Ошибка поиска')
-      }
-    } catch {
-      setError('Ошибка сети')
-    } finally {
-      setAutoDiscovering(false)
-    }
-  }
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-cyan-500/30 border-t-cyan-500 rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-text-muted">Генерация плана...</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (!plan) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-text-muted">Ошибка загрузки плана</p>
-      </div>
-    )
-  }
-
-  const completionRate = plan.progress.total > 0 ? Math.round((plan.progress.completed / plan.progress.total) * 100) : 0
-
+function SkeletonCard({ lines = 2 }: { lines?: number }) {
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      {/* Toasts */}
-      {error && (
-        <div className="fixed top-4 right-4 z-50 px-4 py-3 bg-red-500/20 border border-red-500/30 rounded-lg text-red-400 text-sm">
-          {error}
-          <button onClick={() => setError(null)} className="ml-3 text-xs underline">Закрыть</button>
-        </div>
-      )}
-      {success && (
-        <div className="fixed top-4 right-4 z-50 px-4 py-3 bg-green-500/20 border border-green-500/30 rounded-lg text-green-400 text-sm">
-          {success}
-        </div>
-      )}
-
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-text-primary flex items-center gap-3">
-            <Zap className="text-yellow-400" size={28} />
-            TODAY OS
-          </h1>
-          <p className="text-sm text-text-muted mt-1">
-            {new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {discoveredCount > 0 && (
-            <span className="text-xs text-green-400 animate-pulse">+{discoveredCount} новых</span>
-          )}
-          <button
-            onClick={handleAutoDiscover}
-            disabled={autoDiscovering}
-            className="flex items-center gap-2 px-3 py-2 text-xs bg-purple-500/20 text-purple-400 rounded-lg border border-purple-500/30 hover:bg-purple-500/30 transition-colors disabled:opacity-50"
-          >
-            <Sparkles size={14} className={autoDiscovering ? 'animate-pulse' : ''} />
-            {autoDiscovering ? 'Поиск...' : 'Найти проекты'}
-          </button>
-          <button
-            onClick={() => { setRefreshing(true); fetchPlan() }}
-            disabled={refreshing}
-            className="flex items-center gap-2 px-3 py-2 text-xs bg-cyan-500/20 text-cyan-400 rounded-lg border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors disabled:opacity-50"
-          >
-            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
-            Обновить
-          </button>
-        </div>
-      </div>
-
-      {/* AI Advice */}
-      {plan.ai_advice && (
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-          <GlassCard className="border-l-4 border-l-purple-500 bg-purple-500/5">
-            <div className="flex items-start gap-3">
-              <Brain className="text-purple-400 mt-1 flex-shrink-0" size={20} />
-              <div>
-                <p className="text-xs text-purple-400 font-mono mb-1">AI СОВЕТ ДНЯ</p>
-                <p className="text-text-primary">{plan.ai_advice}</p>
-              </div>
-            </div>
-          </GlassCard>
-        </motion.div>
-      )}
-
-      {/* Daily Brief: X Growth Checklist */}
-      <DailyBrief />
-
-      {/* Portfolio ROI */}
-      <PortfolioROI />
-
-      {/* LAYER 1: ACTION NOW */}
-      <div>
-        <div className="flex items-center gap-2 mb-3">
-          <div className="w-3 h-3 rounded-full bg-green-400 animate-pulse" />
-          <h2 className="text-lg font-bold text-text-primary">ДЕЛАЙ СЕЙЧАС</h2>
-          <span className="text-xs text-text-muted ml-auto">{plan.top_actions.length} задач</span>
-        </div>
-
-        <div className="space-y-2">
-          <AnimatePresence>
-            {plan.top_actions.map((action, i) => (
-              <motion.div
-                key={action.id}
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: i * 0.05 }}
-              >
-                <GlassCard className={`flex items-center gap-4 transition-colors group ${
-                  completedIds.has(action.id) ? 'opacity-50 bg-green-500/5' : 'hover:bg-white/5'
-                }`}>
-                  <div className="text-2xl">{typeIcons[action.type] || '📋'}</div>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className={`font-bold truncate ${completedIds.has(action.id) ? 'text-green-400 line-through' : 'text-text-primary'}`}>
-                        {action.title}
-                      </h3>
-                      <span className="text-xs text-text-muted">→</span>
-                      <span className="text-xs text-cyan-400 font-mono">{action.project}</span>
-                    </div>
-                    <div className="flex items-center gap-3 mt-1">
-                      <Badge variant={action.difficulty <= 2 ? 'green' : action.difficulty <= 3 ? 'yellow' : 'red'}>
-                        {typeLabels[action.type] || action.type}
-                      </Badge>
-                      <span className="text-xs text-text-muted">Сложность: {action.difficulty}/5</span>
-                      {action.deadline && (
-                        <span className="text-xs text-red-400 flex items-center gap-1">
-                          <Clock size={12} />
-                          {Math.round((new Date(action.deadline).getTime() - Date.now()) / 3600000)}ч
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="text-right flex-shrink-0">
-                    <p className="text-xs text-text-muted">Награда</p>
-                    <p className="text-green-400 font-mono font-bold text-sm">${action.reward_min}–{action.reward_max}</p>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {action.url && (
-                      <a
-                        href={action.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-10 h-10 rounded-lg bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 hover:bg-cyan-500/40 transition-colors flex items-center justify-center"
-                      >
-                        <ExternalLink size={16} />
-                      </a>
-                    )}
-                    <button
-                      onClick={() => handleComplete(action.id)}
-                      disabled={completingId === action.id || completedIds.has(action.id)}
-                      className={`w-10 h-10 rounded-lg border transition-colors flex items-center justify-center disabled:opacity-50 ${
-                        completedIds.has(action.id)
-                          ? 'bg-green-500/40 text-green-300 border-green-500/50'
-                          : 'bg-green-500/20 text-green-400 border-green-500/30 hover:bg-green-500/40'
-                      }`}
-                    >
-                      {completingId === action.id ? (
-                        <div className="w-4 h-4 border-2 border-green-400/30 border-t-green-400 rounded-full animate-spin" />
-                      ) : (
-                        <CheckCircle size={20} />
-                      )}
-                    </button>
-                  </div>
-                </GlassCard>
-              </motion.div>
-            ))}
-          </AnimatePresence>
-
-          {plan.top_actions.length === 0 && (
-            <GlassCard className="text-center py-8">
-              <p className="text-text-muted">Нет активных задач. Нажми «Найти проекты» для авто-поиска!</p>
-            </GlassCard>
-          )}
-        </div>
-      </div>
-
-      {/* LAYER 2: OPPORTUNITIES */}
-      <div>
-        <div className="flex items-center gap-2 mb-3">
-          <div className="w-3 h-3 rounded-full bg-yellow-400" />
-          <h2 className="text-lg font-bold text-text-primary">ГДЕ ДЕНЬГИ</h2>
-          <span className="text-xs text-text-muted ml-auto">{plan.opportunities.length} проектов</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {plan.opportunities.map((opp, i) => (
-            <motion.div
-              key={opp.name}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 + i * 0.05 }}
-            >
-              <GlassCard>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="font-bold text-text-primary">{opp.name}</h3>
-                    <p className="text-xs text-text-muted capitalize">{opp.category} • {opp.token_status === 'no_token' ? 'Нет токена' : 'Токен есть'}</p>
-                  </div>
-                  <div className={`px-2 py-1 rounded text-xs font-mono border ${
-                    categoryColors[opp.ai_category || 'MEDIUM'] || categoryColors.MEDIUM
-                  }`}>
-                    {opp.score || opp.probability}%
-                  </div>
-                </div>
-                <div className="mt-2 flex items-center justify-between text-sm">
-                  <span className="text-text-muted">Награда:</span>
-                  <span className="text-green-400 font-mono">${opp.reward_min || 0} — ${opp.reward_max || 0}</span>
-                </div>
-              </GlassCard>
-            </motion.div>
-          ))}
-        </div>
-      </div>
-
-      {/* LAYER 3: TRACKING */}
-      <div>
-        <div className="flex items-center gap-2 mb-3">
-          <div className="w-3 h-3 rounded-full bg-blue-400" />
-          <h2 className="text-lg font-bold text-text-primary">ПРОГРЕСС</h2>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <GlassCard className="text-center">
-            <p className="text-3xl font-bold text-green-400">{plan.progress.completed}</p>
-            <p className="text-xs text-text-muted mt-1">Выполнено</p>
-          </GlassCard>
-          <GlassCard className="text-center">
-            <p className="text-3xl font-bold text-yellow-400">{plan.progress.pending}</p>
-            <p className="text-xs text-text-muted mt-1">Осталось</p>
-          </GlassCard>
-          <GlassCard className="text-center">
-            <p className="text-3xl font-bold text-cyan-400">{plan.progress.chains_covered}</p>
-            <p className="text-xs text-text-muted mt-1">Цепей</p>
-          </GlassCard>
-          <GlassCard className="text-center">
-            <p className="text-3xl font-bold text-purple-400">{plan.progress.active_wallets}</p>
-            <p className="text-xs text-text-muted mt-1">Кошельков</p>
-          </GlassCard>
-        </div>
-
-        <GlassCard className="mt-3">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm text-text-muted">Общий прогресс</span>
-            <span className="text-sm font-mono text-cyan-400">{completionRate}%</span>
-          </div>
-          <div className="w-full h-3 bg-bg-tertiary rounded-full overflow-hidden">
-            <motion.div
-              className="h-full bg-gradient-to-r from-cyan-500 to-green-500 rounded-full"
-              initial={{ width: 0 }}
-              animate={{ width: `${completionRate}%` }}
-              transition={{ duration: 0.5, delay: 0.5 }}
-            />
-          </div>
-        </GlassCard>
-      </div>
-
-      {/* Urgent deadlines */}
-      {plan.urgent.length > 0 && (
-        <div>
-          <div className="flex items-center gap-2 mb-3">
-            <AlertTriangle className="text-red-400" size={18} />
-            <h2 className="text-lg font-bold text-red-400">СРОЧНО</h2>
-          </div>
-          <div className="space-y-2">
-            {plan.urgent.map((item, i) => (
-              <motion.div
-                key={i}
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.5 + i * 0.1 }}
-              >
-                <GlassCard className="border-l-4 border-l-red-500 bg-red-500/5 flex items-center justify-between">
-                  <div>
-                    <p className="font-bold text-text-primary">{item.title}</p>
-                    <p className="text-xs text-text-muted">{item.project}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-red-400 font-mono font-bold">
-                      {item.hours_left !== null && item.hours_left > 0 ? `${item.hours_left}ч` : 'Скоро!'}
-                    </p>
-                    <p className="text-xs text-text-muted">до дедлайна</p>
-                  </div>
-                </GlassCard>
-              </motion.div>
-            ))}
-          </div>
-        </div>
-      )}
+    <div className="animate-pulse space-y-2 p-4 rounded-xl border border-white/5 bg-bg-tertiary">
+      {Array.from({ length: lines }).map((_, i) => (
+        <div key={i} className="h-3 bg-white/5 rounded-full" style={{ width: `${60 + Math.random() * 30}%` }} />
+      ))}
     </div>
   )
 }
 
-
-// ---------- Daily Brief: X Growth Checklist --------------------------------
-
-function DailyBrief() {
-  const [stats, setStats] = useState<{ today: number; week: number } | null>(null)
-  const [hotDetected, setHotDetected] = useState<{ name: string; slug: string; confidence: number }[]>([])
-
-  useEffect(() => {
-    fetch('/api/referrals/targets')
-      .then((r) => r.json())
-      .then((d) => setStats(d.stats ?? null))
-      .catch(() => {})
-
-    fetch('/api/scoring/detected?status=pending')
-      .then((r) => r.json())
-      .then((d) => {
-        const items = (d.detected ?? []) as { project_name: string; project_slug: string; confidence: number }[]
-        setHotDetected(
-          items
-            .filter((it) => it.confidence >= 70)
-            .slice(0, 3)
-            .map((it) => ({ name: it.project_name, slug: it.project_slug, confidence: it.confidence })),
-        )
-      })
-      .catch(() => {})
-  }, [])
-
-  const repliesToday = stats?.today ?? 0
-  const repliesWeek = stats?.week ?? 0
-  const target = 10
-
-  const items = [
-    { label: '2-3 alpha поста (рефки)', done: false, href: '/referrals' },
-    { label: `${repliesToday}/${target} replies`, done: repliesToday >= target, href: '/referrals' },
-    {
-      label:
-        hotDetected.length > 0
-          ? `${hotDetected.length} новых alpha от детектора`
-          : 'Проверить /scoring → Detected',
-      done: false,
-      href: '/scoring',
-    },
-  ]
-
+function SkeletonAction() {
   return (
-    <GlassCard className="border-l-4 border-l-cyan-500 bg-cyan-500/5" glowOnHover={false}>
-      <div className="flex items-center justify-between mb-2">
-        <p className="text-xs text-cyan-400 font-mono">X GROWTH CHECKLIST</p>
-        <div className="flex items-center gap-3 text-[11px] text-text-muted">
-          <span>replies today: <span className={repliesToday >= target ? 'text-green-400' : 'text-text-primary'}>{repliesToday}</span>/{target}</span>
-          <span>week: {repliesWeek}</span>
-          {repliesToday >= target && <span className="text-green-400">🔥 streak</span>}
-        </div>
+    <div className="animate-pulse flex items-start gap-3 p-3 rounded-lg border border-white/10 bg-bg-tertiary">
+      <div className="w-5 h-5 rounded-full bg-white/5 shrink-0" />
+      <div className="flex-1 space-y-2">
+        <div className="h-3 bg-white/5 rounded-full w-3/4" />
+        <div className="h-2 bg-white/5 rounded-full w-1/2" />
       </div>
-      <div className="space-y-1.5">
-        {items.map((item, i) => (
-          <a
-            key={i}
-            href={item.href}
-            className="flex items-center gap-2 text-sm text-text-secondary hover:text-cyan-400 transition-colors"
-          >
-            <span className={`w-4 h-4 rounded-full border flex items-center justify-center text-[10px] ${
-              item.done
-                ? 'bg-green-500/20 border-green-500/50 text-green-400'
-                : 'border-white/20'
-            }`}>
-              {item.done ? '✓' : ''}
-            </span>
-            {item.label}
-          </a>
+    </div>
+  )
+}
+
+function SkeletonPage() {
+  return (
+    <div className="space-y-4 max-w-2xl mx-auto p-4">
+      <SkeletonCard lines={1} />
+      <SkeletonCard lines={2} />
+      <SkeletonCard lines={1} />
+      <div className="space-y-2">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <SkeletonAction key={i} />
         ))}
       </div>
+    </div>
+  )
+}
 
-      {hotDetected.length > 0 && (
-        <div className="mt-3 pt-3 border-t border-white/5">
-          <p className="text-[10px] text-text-muted mb-1.5 font-mono">HOT FROM DETECTOR</p>
-          <div className="flex flex-wrap gap-1.5">
-            {hotDetected.map((d) => (
-              <a
-                key={d.slug}
-                href="/scoring"
-                className="text-[11px] px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/30 text-purple-300 hover:bg-purple-500/20 transition-colors"
-              >
-                {d.name} <span className="text-purple-400/60">{d.confidence}</span>
-              </a>
-            ))}
-          </div>
+export default function TodayPage() {
+  const [plan, setPlan] = useState<TodayPlan | null>(null)
+  const [wallets, setWallets] = useState<WalletData[]>([])
+  const [selectedWallet, setSelectedWallet] = useState<string>('')
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [completingId, setCompletingId] = useState<string | null>(null)
+  const [completedIds, setCompletedIds] = useState<Set<string>>(new Set())
+  const [success, setSuccess] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [detecting, setDetecting] = useState(false)
+  const [detectionResult, setDetectionResult] = useState<{ detected: number; autoCompleted: number } | null>(null)
+  const [portfolio, setPortfolio] = useState<{ eth: string; usd: string; eth_price: number } | null>(null)
+
+  const fetchWallets = useCallback(async () => {
+    try {
+      const res = await fetch('/api/wallets?userId=00000000-0000-0000-0000-000000000001')
+      const data = await res.json()
+      if (Array.isArray(data)) {
+        setWallets(data)
+        if (data.length > 0 && !selectedWallet) {
+          setSelectedWallet(data[0].id)
+        }
+      }
+    } catch {}
+  }, [selectedWallet])
+
+  const fetchCompleted = useCallback(async () => {
+    try {
+      const res = await fetch('/api/actions/completed')
+      const data = await res.json()
+      if (Array.isArray(data)) {
+        setCompletedIds(new Set(data))
+      }
+    } catch {}
+  }, [])
+
+  const fetchPortfolio = useCallback(async () => {
+    try {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 5000)
+      const res = await fetch('/api/wallets/portfolio?userId=00000000-0000-0000-0000-000000000001', { signal: controller.signal })
+      clearTimeout(timeout)
+      const data = await res.json()
+      if (data.totals) setPortfolio(data.totals)
+    } catch {}
+  }, [])
+
+  const fetchPlan = useCallback(async () => {
+    try {
+      const walletParam = selectedWallet
+        ? `?wallet=${wallets.find(w => w.id === selectedWallet)?.address || ''}`
+        : ''
+      const res = await fetch(`/api/today/plan${walletParam}`)
+      const data = await res.json()
+      if (data.top_actions) setPlan(data)
+    } catch {} finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }, [selectedWallet, wallets])
+
+  useEffect(() => {
+    fetchWallets()
+    fetchCompleted()
+    fetchPortfolio()
+  }, [])
+
+  useEffect(() => {
+    if (!loading) fetchPlan()
+  }, [selectedWallet])
+
+  const handleComplete = async (actionId: string) => {
+    setCompletingId(actionId)
+    try {
+      const res = await fetch('/api/actions/completed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionId }),
+      })
+      if (res.ok) {
+        setCompletedIds(prev => new Set(prev).add(actionId))
+        setSuccess('Готово!')
+        setTimeout(() => setSuccess(null), 2000)
+      }
+    } catch {} finally {
+      setCompletingId(null)
+    }
+  }
+
+  const handleDetect = async () => {
+    if (!selectedWallet) {
+      setError('Сначала выбери кошелёк')
+      return
+    }
+    const wallet = wallets.find(w => w.id === selectedWallet)
+    if (!wallet) return
+
+    setDetecting(true)
+    setDetectionResult(null)
+    try {
+      const res = await fetch('/api/wallets/detect-transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: wallet.address, hours: 72 }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setDetectionResult({
+          detected: data.detected?.length || 0,
+          autoCompleted: data.autoCompletedCount || 0,
+        })
+        if (data.autoCompletedCount > 0) {
+          setSuccess(`Авто-отмечено ${data.autoCompletedCount} задач!`)
+          fetchCompleted()
+          setTimeout(() => setSuccess(null), 3000)
+        }
+      }
+    } catch {} finally {
+      setDetecting(false)
+    }
+  }
+
+  const handleUncomplete = async (actionId: string) => {
+    try {
+      const res = await fetch(`/api/actions/completed?actionId=${actionId}`, { method: 'DELETE' })
+      if (res.ok) {
+        setCompletedIds(prev => {
+          const next = new Set(prev)
+          next.delete(actionId)
+          return next
+        })
+      }
+    } catch {}
+  }
+
+  if (loading) {
+    return <SkeletonPage />
+  }
+
+  const completedCount = completedIds.size
+  const totalCount = plan?.progress.total || 0
+  const progress = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
+
+  return (
+    <div className="space-y-4 max-w-2xl mx-auto p-4">
+      {error && (
+        <div className="fixed top-4 right-4 z-50 px-3 py-2 bg-red-500/20 border border-red-500/30 rounded-lg text-red-400 text-xs">
+          {error}
+          <button onClick={() => setError(null)} className="ml-2 underline">закрыть</button>
         </div>
       )}
-    </GlassCard>
+      {success && (
+        <div className="fixed top-4 right-4 z-50 px-3 py-2 bg-green-500/20 border border-green-500/30 rounded-lg text-green-400 text-xs">
+          {success}
+        </div>
+      )}
+
+      {/* Выбор кошелька */}
+      <GlassCard>
+        <div className="flex items-center gap-3">
+          <Wallet className="text-cyan-400 shrink-0" size={20} />
+          <select
+            value={selectedWallet}
+            onChange={(e) => setSelectedWallet(e.target.value)}
+            className="flex-1 rounded-lg bg-bg-tertiary border border-white/10 text-sm text-text-primary focus:outline-none focus:border-cyan-500/50"
+          >
+            <option value="">Все кошельки</option>
+            {wallets.map(w => (
+              <option key={w.id} value={w.id}>
+                {w.label || w.address.slice(0, 6)}...{w.address.slice(-4)} · {w.chain || 'eth'}
+              </option>
+            ))}
+          </select>
+          {selectedWallet && (
+            <button
+              onClick={handleDetect}
+              disabled={detecting}
+              className="flex items-center gap-1 px-3 py-2 text-xs bg-yellow-500/20 text-yellow-400 rounded-lg border border-yellow-500/30 hover:bg-yellow-500/30 disabled:opacity-50"
+            >
+              {detecting ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
+              Детект
+            </button>
+          )}
+          <a href="/wallets" className="px-3 py-2 text-xs bg-cyan-500/20 text-cyan-400 rounded-lg border border-cyan-500/30 whitespace-nowrap">
+            + Подключить
+          </a>
+        </div>
+        {detectionResult && (
+          <div className="mt-2 text-xs text-text-muted">
+            Найдено транзакций: {detectionResult.detected}
+            {detectionResult.autoCompleted > 0 && (
+              <span className="text-green-400 ml-2">· Авто-отмечено: {detectionResult.autoCompleted}</span>
+            )}
+          </div>
+        )}
+      </GlassCard>
+
+      {/* Портфель */}
+      {portfolio && (
+        <GlassCard className="border-l-4 border-l-green-500">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs text-green-400 font-mono">ПОРТФЕЛЬ</p>
+              <p className="text-2xl font-bold text-text-primary mt-1">${portfolio.usd}</p>
+              <p className="text-sm text-text-muted">{portfolio.eth} ETH</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-text-muted">ETH</p>
+              <p className="text-sm font-mono text-text-primary">${portfolio.eth_price.toFixed(2)}</p>
+            </div>
+          </div>
+        </GlassCard>
+      )}
+
+      {/* AI совет */}
+      {plan?.ai_advice && (
+        <GlassCard className="border-l-4 border-l-purple-500">
+          <p className="text-xs text-purple-400 font-mono">СОВЕТ</p>
+          <p className="text-sm text-text-primary mt-1">{plan.ai_advice}</p>
+        </GlassCard>
+      )}
+
+      {/* Прогресс */}
+      <GlassCard>
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-sm font-medium text-text-primary">Прогресс</span>
+          <span className="text-xs text-text-muted">{completedCount}/{totalCount}</span>
+        </div>
+        <div className="h-2 bg-bg-tertiary rounded-full overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-cyan-500 to-green-500 transition-all"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+      </GlassCard>
+
+      {/* Задачи */}
+      <GlassCard>
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+            <Zap className="text-yellow-400" size={16} />
+            Задачи на сегодня
+          </h2>
+          <button
+            onClick={() => { setRefreshing(true); fetchPlan() }}
+            disabled={refreshing}
+            className="p-1.5 rounded-lg hover:bg-white/5"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+          </button>
+        </div>
+        <div className="space-y-2">
+          {(plan?.top_actions || []).map((action) => {
+            const isDone = completedIds.has(action.id)
+            return (
+              <div
+                key={action.id}
+                className={`flex items-start gap-3 p-3 rounded-lg border transition-all ${
+                  isDone ? 'border-green-500/30 bg-green-500/5' : 'border-white/10 bg-bg-tertiary'
+                }`}
+              >
+                <button
+                  onClick={() => isDone ? handleUncomplete(action.id) : handleComplete(action.id)}
+                  disabled={completingId === action.id}
+                  className="mt-0.5 shrink-0"
+                >
+                  <CheckCircle
+                    size={20}
+                    className={isDone ? 'text-green-400' : 'text-text-muted hover:text-green-400'}
+                  />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <p className={`text-sm font-medium ${isDone ? 'text-green-400 line-through' : 'text-text-primary'}`}>
+                    {action.title}
+                  </p>
+                  {action.description && (
+                    <p className="text-[11px] text-text-muted mt-1">{action.description}</p>
+                  )}
+                  <p className="text-[11px] text-text-muted mt-1">{action.project}</p>
+                </div>
+                {action.url && (
+                  <a
+                    href={action.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="shrink-0 p-1.5 rounded-lg border border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/10"
+                  >
+                    <ExternalLink size={14} />
+                  </a>
+                )}
+              </div>
+            )
+          })}
+          {(!plan?.top_actions || plan.top_actions.length === 0) && (
+            <p className="text-sm text-text-muted text-center py-4">Нет задач</p>
+          )}
+        </div>
+      </GlassCard>
+
+      {/* Где деньги */}
+      {plan?.opportunities && plan.opportunities.length > 0 && (
+        <GlassCard>
+          <h2 className="text-sm font-semibold text-text-primary mb-3">Где деньги</h2>
+          <div className="space-y-2">
+            {plan.opportunities.map((opp) => (
+              <div key={opp.name} className="flex items-center justify-between p-2 rounded-lg bg-bg-tertiary">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm text-text-primary truncate">{opp.name}</p>
+                  <p className="text-[11px] text-text-muted">{opp.category} · {opp.chain || 'multi'}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {opp.change_7d && (
+                    <span className={`text-xs font-mono ${opp.change_7d.startsWith('+') ? 'text-green-400' : 'text-red-400'}`}>
+                      {opp.change_7d}
+                    </span>
+                  )}
+                  {opp.url && (
+                    <a href={opp.url} target="_blank" rel="noreferrer" className="text-cyan-400 hover:text-cyan-300">
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
+
+      {/* Eligibility */}
+      {plan?.eligibility && plan.eligibility.items && plan.eligibility.items.length > 0 && (
+        <GlassCard>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-text-primary">Eligibility</h2>
+            <span className="text-xs text-text-muted">{plan.eligibility.total_eligible} доступно</span>
+          </div>
+          <div className="space-y-2">
+            {plan.eligibility.items.map((item) => (
+              <div key={item.project} className="flex items-center justify-between p-2 rounded-lg bg-bg-tertiary">
+                <span className="text-sm text-text-primary">{item.project}</span>
+                <div className="flex items-center gap-2">
+                  <div className="w-20 h-1.5 bg-bg-secondary rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${item.score >= 70 ? 'bg-green-500' : item.score >= 40 ? 'bg-yellow-500' : 'bg-red-500'}`}
+                      style={{ width: `${item.score}%` }}
+                    />
+                  </div>
+                  <span className={`text-xs font-mono ${item.score >= 70 ? 'text-green-400' : item.score >= 40 ? 'text-yellow-400' : 'text-red-400'}`}>
+                    {item.score}%
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          {plan.eligibility.estimated_total_value !== 'N/A' && (
+            <p className="text-xs text-text-muted mt-3 pt-2 border-t border-white/5">
+              Оценка: {plan.eligibility.estimated_total_value}
+            </p>
+          )}
+        </GlassCard>
+      )}
+
+      {/* Новые листинги */}
+      {plan?.new_listings && plan.new_listings.length > 0 && (
+        <GlassCard>
+          <h2 className="text-sm font-semibold text-text-primary mb-3">Новые за 30 дней</h2>
+          <div className="space-y-2">
+            {plan.new_listings.map((listing) => (
+              <div key={listing.slug} className="flex items-center justify-between p-2 rounded-lg bg-bg-tertiary">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm text-text-primary truncate">{listing.name}</p>
+                  <p className="text-[11px] text-text-muted">{listing.category} · {listing.chain}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs text-text-muted">{listing.tvl}</span>
+                  <a href={listing.url} target="_blank" rel="noreferrer" className="text-cyan-400 hover:text-cyan-300">
+                    <ExternalLink size={12} />
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
+
+      {/* Топ пулов */}
+      {plan?.trending_pools && plan.trending_pools.length > 0 && (
+        <GlassCard>
+          <h2 className="text-sm font-semibold text-text-primary mb-3">Топ пулов по APY</h2>
+          <div className="space-y-2">
+            {plan.trending_pools.map((pool) => (
+              <div key={`${pool.project}-${pool.symbol}`} className="flex items-center justify-between p-2 rounded-lg bg-bg-tertiary">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm text-text-primary truncate">{pool.project} · {pool.symbol}</p>
+                  <p className="text-[11px] text-text-muted">{pool.chain} · {pool.tvl}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-mono text-green-400">{pool.apy}</span>
+                  {pool.stablecoin && (
+                    <span className="text-[10px] px-1.5 py-0.5 bg-blue-500/20 text-blue-400 rounded">STABLE</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
+    </div>
   )
 }

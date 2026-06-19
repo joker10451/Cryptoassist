@@ -50,6 +50,24 @@ export type Database = {
         }
         Relationships: []
       }
+      defillama_cache: {
+        Row: {
+          key: string
+          data: Json
+          updated_at: string | null
+        }
+        Insert: {
+          key: string
+          data: Json
+          updated_at?: string | null
+        }
+        Update: {
+          key?: string
+          data?: Json
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
       ai_analyses: {
         Row: {
           analysis_type: string | null
@@ -101,6 +119,35 @@ export type Database = {
             columns: ["wallet_id"]
             isOneToOne: false
             referencedRelation: "wallets"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      completed_actions: {
+        Row: {
+          action_id: string
+          completed_at: string
+          id: string
+          user_id: string
+        }
+        Insert: {
+          action_id: string
+          completed_at?: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          action_id?: string
+          completed_at?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "completed_actions_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
             referencedColumns: ["id"]
           },
         ]

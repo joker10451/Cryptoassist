@@ -1,9 +1,27 @@
 import { NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
+import { CURATED_PROTOCOLS, fetchMultipleTvls, formatTvl } from '@/lib/defillama'
+import { checkWalletEligibility } from '@/lib/airdropchecker'
 
-const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || ''
+function deterministicUuid(str: string): string {
+  let hash = 0
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i)
+    hash = ((hash << 5) - hash) + char
+    hash = hash & hash
+  }
+  const hex = Math.abs(hash).toString(16).padStart(8, '0')
+  return `${hex.slice(0,8)}-${hex.slice(0,4)}-5${hex.slice(1,4)}-${hex.slice(0,4)}-${hex.slice(0,12).padEnd(12,'0')}`
+}
 
-async function fetchWithTimeout(url: string, options: RequestInit, timeout = 10000) {
+interface Wallet {
+  id: string
+  address: string
+  chain: string | null
+  label: string | null
+}
+
+async function fetchWithTimeout(url: string, options: RequestInit, timeout = 5000) {
   const controller = new AbortController()
   const id = setTimeout(() => controller.abort(), timeout)
   try {
@@ -16,143 +34,132 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeout = 100
   }
 }
 
-interface TaskWithProject {
-  id: string
-  title: string
-  task_type: string
-  difficulty: number
-  deadline: string | null
-  status: string
-  project_id: string
-  projects: { name: string; probability_score: number; estimated_reward_min: number; estimated_reward_max: number; token_status: string } | null
-}
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url)
+  const walletAddress = searchParams.get('wallet')
 
-interface Project {
-  id: string
-  name: string
-  probability_score: number
-  estimated_reward_min: number
-  estimated_reward_max: number
-  token_status: string
-  risk_score: number
-  category: string
-}
-
-function calcPriorityScore(task: TaskWithProject): number {
-  const project = task.projects
-  if (!project) return 0
-
-  const probWeight = project.probability_score / 100
-  const avgReward = (project.estimated_reward_min + project.estimated_reward_max) / 2
-  const rewardWeight = Math.min(avgReward / 2000, 1)
-  const effortWeight = 1 - (task.difficulty - 1) / 4
-  const urgencyWeight = task.deadline ? Math.max(0, 1 - (new Date(task.deadline).getTime() - Date.now()) / (24 * 3600 * 1000)) : 0.3
-  const tokenBonus = project.token_status === 'no_token' ? 0.2 : 0
-
-  return Math.round((probWeight * 0.3 + rewardWeight * 0.25 + effortWeight * 0.2 + urgencyWeight * 0.15 + tokenBonus * 0.1) * 100)
-}
-
-export async function GET() {
   try {
-    const { data: tasks, error: tasksError } = await supabase
-      .from('tasks')
-      .select('*, projects(name, probability_score, estimated_reward_min, estimated_reward_max, token_status)')
-      .order('difficulty', { ascending: true })
+    // 1. Получаем TVL для курированных протоколов (параллельно, <3с)
+    const slugs = CURATED_PROTOCOLS.map(p => p.slug)
+    const tvls = await fetchMultipleTvls(slugs)
 
-    if (tasksError) {
-      console.error('Tasks fetch error:', tasksError)
-    }
+    // 2. Строим данные протоколов с TVL
+    const protocols = CURATED_PROTOCOLS
+      .map(p => ({ ...p, tvl: tvls[p.slug] || 0 }))
+      .filter(p => p.tvl > 0)
+      .sort((a, b) => b.tvl - a.tvl)
 
-    const { data: projects } = await supabase
-      .from('projects')
-      .select('*')
-      .order('probability_score', { ascending: false })
-
+    // 3. Получаем кошельки пользователя
     const { data: wallets } = await supabase
       .from('wallets')
-      .select('*')
+      .select('*') as { data: Wallet[] | null }
 
-    const typedTasks = (tasks || []) as TaskWithProject[]
-    const typedProjects = (projects || []) as Project[]
+    // 4. Проверяем элигибильность, если указан кошелёк (с таймаутом)
+    let eligibility: any = null
+    if (walletAddress) {
+      try {
+        eligibility = await Promise.race([
+          checkWalletEligibility(walletAddress),
+          new Promise<null>((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000)),
+        ])
+      } catch {}
+    }
 
-    const scoredTasks = typedTasks.map(t => {
-      const reward_min = t.projects && typedTasks.length > 0
-        ? Math.round(t.projects.estimated_reward_min / typedTasks.length)
-        : 0
-      const reward_max = t.projects && typedTasks.length > 0
-        ? Math.round(t.projects.estimated_reward_max / typedTasks.length)
-        : 0
+    // 5. Строим топ-5 действий из курированных протоколов
+    const topActions = protocols.slice(0, 5).map((p) => {
+      const category = p.category.toLowerCase()
+
+      let title = ''
+      let description = ''
+      let type = 'quest'
+
+      if (category.includes('dex') || category.includes('swap')) {
+        title = `Сделай swap на ${p.name}`
+        description = `${p.description}. TVL ${formatTvl(p.tvl)}.`
+        type = 'swap'
+      } else if (category.includes('lend') || category.includes('cdp')) {
+        title = `Зайди на ${p.name} и посмотри ставки`
+        description = `${p.description}. TVL ${formatTvl(p.tvl)}.`
+        type = 'stake'
+      } else if (category.includes('bridge') || category.includes('cross')) {
+        title = `Попробуй бридж ${p.name}`
+        description = `${p.description}. TVL ${formatTvl(p.tvl)}.`
+        type = 'bridge'
+      } else if (category.includes('perp')) {
+        title = `Открой позицию на ${p.name}`
+        description = `${p.description}. TVL ${formatTvl(p.tvl)}.`
+        type = 'swap'
+      } else {
+        title = `Изучи ${p.name}`
+        description = `${p.description}. TVL ${formatTvl(p.tvl)}.`
+        type = 'quest'
+      }
+
       return {
-        ...t,
-        priority_score: calcPriorityScore(t),
-        reward_min,
-        reward_max,
+        id: deterministicUuid(`curated-${p.slug}`),
+        title,
+        description,
+        project: p.name,
+        type,
+        difficulty: 2,
+        reward_min: 20,
+        reward_max: 200,
+        deadline: null,
+        url: p.url,
+        tvl: p.tvl,
+        chain: p.chain,
       }
     })
 
-    scoredTasks.sort((a, b) => b.priority_score - a.priority_score)
+    // 6. Топ-3 проектов с наибольшим TVL
+    const opportunities = protocols.slice(0, 8).map(p => ({
+      name: p.name,
+      probability: Math.min(95, Math.max(10, Math.round(p.tvl > 1_000_000_000 ? 80 : p.tvl > 100_000_000 ? 60 : 30))),
+      reward_min: 50,
+      reward_max: 500,
+      category: p.category,
+      token_status: 'no_token',
+      tvl: formatTvl(p.tvl),
+      chain: p.chain,
+      url: p.url,
+    }))
 
-    const topActions = scoredTasks.slice(0, 5)
-
-    const urgentTasks = typedTasks
-      .filter(t => t.deadline && new Date(t.deadline) < new Date(Date.now() + 24 * 3600 * 1000))
-      .map(t => ({
-        ...t,
-        hours_left: t.deadline ? Math.round((new Date(t.deadline).getTime() - Date.now()) / 3600000) : null,
-      }))
-      .sort((a, b) => (a.hours_left || 999) - (b.hours_left || 999))
-      .slice(0, 3)
-
-    const topOpportunities = typedProjects
-      .filter(p => p.token_status === 'no_token' || p.probability_score >= 60)
-      .slice(0, 5)
-      .map(p => ({
-        name: p.name,
-        probability: p.probability_score,
-        reward_min: p.estimated_reward_min,
-        reward_max: p.estimated_reward_max,
-        category: p.category,
-        token_status: p.token_status,
-        score: p.probability_score,
-        ai_category: p.probability_score >= 90 ? 'LEGENDARY_ALPHA' :
-                     p.probability_score >= 75 ? 'HIGH_PRIORITY' :
-                     p.probability_score >= 50 ? 'MEDIUM' :
-                     p.probability_score >= 30 ? 'LOW' : 'NOISE',
-      }))
-
-    const completedTasks = typedTasks.filter(t => t.status === 'completed' || (t as { completed_at?: string | null }).completed_at).length
-    const totalTasks = typedTasks.length
+    // 7. Прогресс
+    const completedTasks = 0
+    const totalTasks = protocols.length
     const pendingTasks = totalTasks - completedTasks
-
-    const chainsCovered = new Set(wallets?.map(w => w.chain) || []).size
     const activeWallets = wallets?.length || 0
 
+    // 8. AI совет (с таймаутом 5с)
     let aiAdvice = ''
     try {
-      const advicePrompt = `Ты — крипто-охотник. Проанализируй данные и дай ОДИН конкретный совет на сегодня.
+      const topProtocol = protocols[0]
+      const topText = topProtocol
+        ? `${topProtocol.name} (${topProtocol.category}, TVL ${formatTvl(topProtocol.tvl)})`
+        : ''
 
-Активные проекты: ${typedProjects.map(p => `${p.name} (${p.probability_score}%, ${p.token_status})`).join(', ')}
-Ожидаемая награда: ${typedProjects.filter(p => p.estimated_reward_max).map(p => `${p.name}: $${p.estimated_reward_min}-${p.estimated_reward_max}`).join(', ')}
-Задач осталось: ${pendingTasks}
-Кошельков: ${wallets?.length || 0} (активных: ${activeWallets})
-Цепей: ${chainsCovered}
+      const advicePrompt = `Ты — крипто-охотник. Дай ОДИН конкретный совет на сегодня.
 
-Дай ОДИН короткий совет (1-2 предложения) на русском. Формат: "Сделай X потому что Y". Не более 150 символов.`
+Главный протокол: ${topText}
+Всего перспективных протоколов: ${protocols.length}
+Кошельков: ${activeWallets}
+
+Дай ОДИН короткий совет (1 предложение) на русском. Что сделать сегодня? Не более 120 символов.`
 
       const response = await fetchWithTimeout('https://integrate.api.nvidia.com/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${NVIDIA_API_KEY}`,
+          'Authorization': `Bearer ${process.env.NVIDIA_API_KEY || ''}`,
         },
         body: JSON.stringify({
           model: 'meta/llama-3.1-8b-instruct',
           messages: [
-            { role: 'system', content: 'Ты крипто-охотник. Даёшь короткие конкретные советы.' },
+            { role: 'system', content: 'Ты крипто-охотник. Даёшь короткие советы на основе данных DeFi Llama.' },
             { role: 'user', content: advicePrompt }
           ],
           temperature: 0.7,
-          max_tokens: 100,
+          max_tokens: 80,
         }),
       })
 
@@ -161,41 +168,39 @@ export async function GET() {
         aiAdvice = data.choices?.[0]?.message?.content || ''
       }
     } catch {
-      aiAdvice = pendingTasks > 0
-        ? `У тебя ${pendingTasks} задач. Начни с самых простых — они дадут быстрый прогресс.`
-        : 'Добавь новые проекты для отслеживания.'
+      const top = protocols[0]
+      aiAdvice = top
+        ? `Начни с ${top.name}: ${top.description}. TVL ${formatTvl(top.tvl)}.`
+        : 'Проверь перспективные протоколы сегодня.'
     }
 
     return NextResponse.json({
-      top_actions: topActions.map(t => ({
-        id: t.id,
-        title: t.title,
-        project: t.projects?.name || 'Unknown',
-        type: t.task_type,
-        difficulty: t.difficulty,
-        priority_score: t.priority_score,
-        reward_min: t.reward_min,
-        reward_max: t.reward_max,
-        deadline: t.deadline,
-      })),
-      urgent: urgentTasks.map(t => ({
-        title: t.title,
-        project: t.projects?.name || 'Unknown',
-        hours_left: t.hours_left,
-      })),
-      opportunities: topOpportunities,
+      top_actions: topActions,
+      opportunities: opportunities.slice(0, 3),
       progress: {
         completed: completedTasks,
         pending: pendingTasks,
         total: totalTasks,
-        chains_covered: chainsCovered,
         active_wallets: activeWallets,
+        candidates_found: protocols.length,
       },
-      ai_advice: aiAdvice,
+      ai_advice: aiAdvice || 'Изучи перспективные протоколы без токена.',
       generated_at: new Date().toISOString(),
+      source: 'defillama-curated',
+      eligibility: eligibility ? {
+        total_eligible: eligibility.summary?.total_eligible || 0,
+        estimated_total_value: eligibility.summary?.estimated_total_value || 'N/A',
+        items: (eligibility.eligibility || []).slice(0, 5).map((e: any) => ({
+          project: e.projectName || e.name || 'Unknown',
+          score: e.score || 0,
+          status: e.status || 'unknown',
+        })),
+      } : null,
+      new_listings: [],
+      trending_pools: [],
     })
   } catch (error) {
     console.error('Today plan error:', error)
-    return NextResponse.json({ error: 'Ошибка генерации плана' }, { status: 500 })
+    return NextResponse.json({ error: 'Ошибка загрузки данных' }, { status: 500 })
   }
 }

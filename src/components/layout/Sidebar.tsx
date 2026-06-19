@@ -5,31 +5,15 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   Zap,
-  FolderOpen,
   Wallet,
-  CheckSquare,
-  Brain,
-  Bell,
-  Trophy,
-  Settings,
   Menu,
   X,
   Crosshair,
-  Radar,
-  AtSign,
 } from 'lucide-react'
 
 const navItems = [
   { icon: Zap, label: 'Сегодня', href: '/today' },
-  { icon: FolderOpen, label: 'Проекты', href: '/projects' },
   { icon: Wallet, label: 'Кошельки', href: '/wallets' },
-  { icon: CheckSquare, label: 'Задачи', href: '/tasks' },
-  { icon: Brain, label: 'ИИ Центр', href: '/ai' },
-  { icon: Radar, label: 'Скоринг', href: '/scoring' },
-  { icon: AtSign, label: 'Реф-кампании', href: '/referrals' },
-  { icon: Bell, label: 'Напоминания', href: '/reminders' },
-  { icon: Trophy, label: 'Профиль', href: '/profile' },
-  { icon: Settings, label: 'Настройки', href: '/settings' },
 ]
 
 export function Sidebar() {
@@ -65,7 +49,7 @@ export function Sidebar() {
             </div>
             <div>
               <h1 className="text-lg font-bold gradient-text">Crypto Hunter</h1>
-              <p className="text-xs text-text-muted font-mono">OS v0.1.0</p>
+              <p className="text-xs text-text-muted font-mono">OS v0.3.0</p>
             </div>
           </div>
         </div>
@@ -93,11 +77,9 @@ export function Sidebar() {
 
         <div className="p-4 border-t border-white/5">
           <div className="p-4 rounded-lg bg-bg-tertiary border border-white/5">
-            <p className="text-xs text-text-muted mb-2">Оценка портфеля</p>
-            <p className="text-xl font-bold text-text-primary font-mono">$0</p>
-            <div className="mt-2 flex items-center gap-2">
-              <span className="text-xs text-text-muted">Добавьте кошельки</span>
-            </div>
+            <p className="text-xs text-text-muted mb-2">Портфель</p>
+            <p className="text-xl font-bold text-text-primary font-mono">—</p>
+            <p className="text-xs text-text-muted mt-2">Добавьте кошельки</p>
           </div>
         </div>
       </aside>

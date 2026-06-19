@@ -16,7 +16,15 @@ const eslintConfig = defineConfig([
     "xaccount/**",
     // Out-of-app worker scripts
     "scripts/**",
+    "telegram-bot/**",
   ]),
+  {
+    rules: {
+      "@typescript-eslint/no-explicit-any": "off",
+      "react-hooks/purity": "off",
+      "react-hooks/set-state-in-effect": "off",
+    },
+  },
 ]);
 
 export default eslintConfig;

@@ -1,11 +1,10 @@
 interface ProgressBarProps {
   progress: number
-  className?: string
   showLabel?: boolean
   color?: 'cyan' | 'purple' | 'green' | 'red' | 'yellow'
 }
 
-export function ProgressBar({ progress, className, showLabel = false, color = 'cyan' }: ProgressBarProps) {
+export function ProgressBar({ progress, showLabel = false, color = 'cyan' }: ProgressBarProps) {
   const colors = {
     cyan: 'from-cyan-500 to-cyan-400',
     purple: 'from-purple-500 to-purple-400',

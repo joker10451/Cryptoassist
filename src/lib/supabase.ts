@@ -6,6 +6,21 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey)
 
+const DEFAULT_USER_ID = '00000000-0000-0000-0000-000000000001'
+
+export async function ensureDefaultUser() {
+  const { data } = await supabase.from('users').select('id').eq('id', DEFAULT_USER_ID).maybeSingle()
+  if (!data) {
+    await supabase.from('users').insert({
+      id: DEFAULT_USER_ID,
+      username: 'hunter',
+      email: 'hunter@localhost',
+      farmer_level: 1,
+      xp: 0,
+    }).select()
+  }
+}
+
 export async function getProjects() {
   try {
     const { data, error } = await supabase
@@ -71,20 +86,13 @@ export type ReminderInput = {
   recurrence_rule?: string
 }
 
-export async function getReminders(userId = 'default') {
+export async function getReminders(userId = DEFAULT_USER_ID) {
   try {
-    const query = supabase
+    const { data, error } = await supabase
       .from('reminders')
       .select('*, projects(name)')
+      .eq('user_id', userId)
       .order('scheduled_at', { ascending: true })
-
-    if (userId === 'default') {
-      query.is('user_id', null)
-    } else {
-      query.eq('user_id', userId)
-    }
-
-    const { data, error } = await query
     
     if (error) {
       console.error('Supabase reminders error:', error.message)
@@ -97,12 +105,12 @@ export async function getReminders(userId = 'default') {
   }
 }
 
-export async function createReminder(input: ReminderInput, userId = 'default') {
+export async function createReminder(input: ReminderInput, userId = DEFAULT_USER_ID) {
   try {
     const { data, error } = await supabase
       .from('reminders')
       .insert({
-        user_id: userId === 'default' ? null : userId,
+        user_id: userId === DEFAULT_USER_ID ? null : userId,
         title: input.title,
         message: input.message,
         type: input.type,
@@ -124,14 +132,14 @@ export async function createReminder(input: ReminderInput, userId = 'default') {
   }
 }
 
-export async function deleteReminder(id: string, userId = 'default') {
+export async function deleteReminder(id: string, userId = DEFAULT_USER_ID) {
   try {
     const query = supabase
       .from('reminders')
       .delete()
       .eq('id', id)
     
-    if (userId !== 'default') {
+    if (userId !== DEFAULT_USER_ID) {
       query.eq('user_id', userId)
     }
     
@@ -148,14 +156,14 @@ export async function deleteReminder(id: string, userId = 'default') {
   }
 }
 
-export async function completeReminder(id: string, userId = 'default') {
+export async function completeReminder(id: string, userId = DEFAULT_USER_ID) {
   try {
     const query = supabase
       .from('reminders')
       .update({ sent_at: new Date().toISOString() })
       .eq('id', id)
     
-    if (userId !== 'default') {
+    if (userId !== DEFAULT_USER_ID) {
       query.eq('user_id', userId)
     }
     
@@ -179,20 +187,24 @@ export type WalletInput = {
   chain?: string
 }
 
-export async function getWallets(userId = 'default') {
+export async function getWallets(userId = DEFAULT_USER_ID) {
   try {
-    const query = supabase
+    // Сначала ищем по user_id, потом fallback на user_id IS NULL (старые данные)
+    let { data, error } = await supabase
       .from('wallets')
       .select('*')
+      .eq('user_id', userId)
       .order('created_at', { ascending: false })
-    
-    if (userId === 'default') {
-      query.is('user_id', null)
-    } else {
-      query.eq('user_id', userId)
+
+    if (!data || data.length === 0) {
+      const fallback = await supabase
+        .from('wallets')
+        .select('*')
+        .is('user_id', null)
+        .order('created_at', { ascending: false })
+      data = fallback.data
+      error = fallback.error
     }
-    
-    const { data, error } = await query
     
     if (error) {
       console.error('Supabase wallets error:', error.message)
@@ -205,12 +217,12 @@ export async function getWallets(userId = 'default') {
   }
 }
 
-export async function createWallet(input: WalletInput, userId = 'default') {
+export async function createWallet(input: WalletInput, userId = DEFAULT_USER_ID) {
   try {
     const { data, error } = await supabase
       .from('wallets')
       .insert({
-        user_id: userId === 'default' ? null : userId,
+        user_id: userId === DEFAULT_USER_ID ? null : userId,
         address: input.address,
         label: input.label || null,
         tags: input.tags || [],
@@ -229,14 +241,14 @@ export async function createWallet(input: WalletInput, userId = 'default') {
   }
 }
 
-export async function deleteWallet(id: string, userId = 'default') {
+export async function deleteWallet(id: string, userId = DEFAULT_USER_ID) {
   try {
     const query = supabase
       .from('wallets')
       .delete()
       .eq('id', id)
     
-    if (userId !== 'default') {
+    if (userId !== DEFAULT_USER_ID) {
       query.eq('user_id', userId)
     }
     
@@ -253,7 +265,7 @@ export async function deleteWallet(id: string, userId = 'default') {
   }
 }
 
-export async function updateWallet(id: string, input: Partial<WalletInput>, userId = 'default') {
+export async function updateWallet(id: string, input: Partial<WalletInput>, userId = DEFAULT_USER_ID) {
   try {
     const query = supabase
       .from('wallets')
@@ -264,7 +276,7 @@ export async function updateWallet(id: string, input: Partial<WalletInput>, user
       })
       .eq('id', id)
     
-    if (userId !== 'default') {
+    if (userId !== DEFAULT_USER_ID) {
       query.eq('user_id', userId)
     }
     
@@ -292,7 +304,7 @@ export type TaskInput = {
 
 // NOTE: таблица `tasks` — глобальные шаблоны без user_id. Имя колонки — task_type, не type.
 // Для персонального отслеживания прогресса используется user_tasks (status, completed_at, proof_url).
-export async function createTask(input: TaskInput, _userId = 'default') {
+export async function createTask(input: TaskInput) {
   try {
     const { data, error } = await supabase
       .from('tasks')
@@ -318,7 +330,7 @@ export async function createTask(input: TaskInput, _userId = 'default') {
   }
 }
 
-export async function createTasksBatch(inputs: TaskInput[], _userId = 'default') {
+export async function createTasksBatch(inputs: TaskInput[]) {
   try {
     const tasks = inputs.map(input => ({
       title: input.title,

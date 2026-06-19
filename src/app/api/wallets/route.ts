@@ -3,7 +3,7 @@ import { getWallets, createWallet, deleteWallet, updateWallet } from '@/lib/supa
 
 export async function GET(req: NextRequest) {
   try {
-    const userId = req.nextUrl.searchParams.get('userId') || 'default'
+    const userId = req.nextUrl.searchParams.get('userId') || '00000000-0000-0000-0000-000000000001'
     const wallets = await getWallets(userId)
     return NextResponse.json(wallets)
   } catch (error) {
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const userId = body.userId || 'default'
+    const userId = body.userId || '00000000-0000-0000-0000-000000000001'
     
     if (!body.address) {
       return NextResponse.json({ error: 'Адрес обязателен' }, { status: 400 })
@@ -43,7 +43,7 @@ export async function DELETE(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
     const id = searchParams.get('id')
-    const userId = searchParams.get('userId') || 'default'
+    const userId = searchParams.get('userId') || '00000000-0000-0000-0000-000000000001'
 
     if (!id) {
       return NextResponse.json({ error: 'ID обязателен' }, { status: 400 })
@@ -65,7 +65,7 @@ export async function DELETE(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json()
-    const userId = body.userId || 'default'
+    const userId = body.userId || '00000000-0000-0000-0000-000000000001'
     
     if (!body.id) {
       return NextResponse.json({ error: 'ID обязателен' }, { status: 400 })

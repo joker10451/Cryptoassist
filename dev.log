@@ -1,0 +1,22 @@
+
+> cryptoassist@0.1.0 dev
+> next dev
+
+▲ Next.js 16.2.6 (Turbopack)
+- Local:         http://localhost:3000
+- Network:       http://172.16.0.2:3000
+- Environments: .env.local
+✓ Ready in 370ms
+
+ GET /api/today/plan 200 in 2.5s (next.js: 168ms, application-code: 2.3s)
+ GET /api/wallets?userId=00000000-0000-0000-0000-000000000001 200 in 349ms (next.js: 24ms, application-code: 325ms)
+ GET /api/actions/completed 200 in 138ms (next.js: 23ms, application-code: 116ms)
+ GET /api/wallets/portfolio?userId=00000000-0000-0000-0000-000000000001 200 in 377ms (next.js: 80ms, application-code: 297ms)
+ POST /api/wallets/eligibility 400 in 95ms (next.js: 91ms, application-code: 4ms)
+ GET /api/wallets?userId=00000000-0000-0000-0000-000000000001 200 in 341ms (next.js: 2ms, application-code: 339ms)
+ POST /api/wallets/detect-transactions 200 in 1072ms (next.js: 23ms, application-code: 1049ms)
+ GET /api/cron/refresh-defillama 401 in 98ms (next.js: 95ms, application-code: 3ms)
+Pools cache error: DeFi Llama pools API error: 404
+ GET /api/cron/refresh-defillama 200 in 295ms (next.js: 2ms, application-code: 293ms)
+ POST /api/wallets/eligibility 200 in 10.8s (next.js: 1801µs, application-code: 10.8s)
+ GET /api/cron/refresh-defillama 200 in 4.1s (next.js: 94ms, application-code: 4.0s)
